@@ -1,0 +1,199 @@
+#include <Arduino.h>
+#include <P1AM.h>
+
+enum MachineStates {
+Waiting,
+ColorSensing,
+CountedMove,
+ejectState
+};
+
+MachineStates curState = Waiting;
+
+int modInput = 1;
+int modOutput = 2;
+int modAnalog = 3;
+
+// Inputs
+int pulse = 1;
+int lbIn = 2;
+int lbOut = 3;
+int whitePos = 4;
+int redPos = 5;
+int bluePos = 6;
+
+// Outputs
+int conv = 1;
+int compressor = 2;
+int ejectW = 3;
+int ejectR = 4;
+int ejectB = 5;
+int armWhite = 6;
+int armRed = 7;
+int armBlue = 8;
+
+
+// Analog Inputs
+int color = 1;
+
+// Vars
+int colorValue = 10000;
+int distToEject = 0;
+int distMoved = 0;
+bool prevKeyState = false;
+bool curKey = false;
+char targetColor = 'b';
+
+void setup() {
+  delay(1000);
+  Serial.begin(9600);
+  delay(1000);
+
+  // Start up P1am modules!
+  while(!P1.init()) {
+    delay(1);
+  }
+
+}
+
+bool InputTriggered() {
+  return !P1.readDiscrete(modInput,lbIn);
+}
+
+bool OutputTriggered() {
+  return !P1.readDiscrete(modInput,lbOut);
+}
+
+void ToggleConveyor(bool s) {
+  P1.writeDiscrete(s, modOutput, conv);
+}
+
+int GetColor() {
+  return P1.readAnalog(modAnalog, color);
+};
+
+bool GetPulseKey() {
+  return P1.readDiscrete(modInput,pulse);
+};
+
+bool ToggleCompressor(bool s) {
+  P1.writeDiscrete(s, modOutput, compressor);
+};
+
+bool WhiteReady() {
+  return !P1.readDiscrete(modInput,whitePos);
+};
+
+bool BlueReady() {
+  return !P1.readDiscrete(modInput,bluePos);
+};
+
+bool RedReady() {
+  return !P1.readDiscrete(modInput,redPos);
+};
+
+bool RobotArmWhite(bool s) {
+  P1.writeDiscrete(s, modOutput, armWhite);
+};
+
+bool RobotArmRed(bool s) {
+  P1.writeDiscrete(s, modOutput, armRed);
+};
+
+bool RobotArmBlue(bool s) {
+  P1.writeDiscrete(s, modOutput, armBlue);
+};
+
+bool UseEjector(char c) {
+  int tempPin;
+  if(c == 'w') {
+    tempPin = ejectW;
+  } else if(c == 'r') {
+    tempPin = ejectR;
+  } else {
+    tempPin = ejectB;
+  }
+  P1.writeDiscrete(true, modOutput, tempPin);
+  delay(1500);
+  P1.writeDiscrete(false, modOutput, tempPin);
+
+};
+
+void loop() {
+
+  switch (curState)
+{
+  case Waiting:
+  // Wait for light barrier ot be tripped
+  // After tripped, switch state and turn on conv
+  if(InputTriggered()) {
+    curState = ColorSensing;
+    ToggleConveyor(true);
+    colorValue = 10000;
+  }
+
+  break;
+  case ColorSensing:
+  // Get color and find min
+  colorValue = min(GetColor(), colorValue);
+  // Keep on going until second light barrier
+  // Then switch states
+  if(OutputTriggered()) {
+    curState = CountedMove;
+    distMoved = 0;
+    // Decide how far to move
+    if(colorValue < 2500) {
+      distToEject = 3;
+      targetColor = 'w';
+    }
+    else if(colorValue < 4600) {
+      distToEject = 9;
+      targetColor = 'r';
+    }
+    else {
+      distToEject = 14;
+      targetColor = 'b';
+    }
+    ToggleCompressor(true);
+  }
+
+  break;
+  case CountedMove:
+  // Watch pulse key to move that far
+  curKey = GetPulseKey();
+  if (curKey && !prevKeyState) {
+    distMoved++;
+  }
+  prevKeyState = curKey;
+  // Switch states and turn off conveyor
+  if(distMoved >= distToEject) {
+    curState = ejectState;
+    ToggleConveyor(false);
+  }
+  break;
+  case ejectState:
+  UseEjector(targetColor);
+  curState = Waiting;
+  break;
+  default:
+  break;
+}
+
+  if(WhiteReady()) {
+    RobotArmWhite(true);
+  } else {
+    RobotArmWhite(false);
+  }
+
+  if(RedReady()) {
+    RobotArmRed(true);
+  }  else {
+    RobotArmRed(false);
+  }
+
+  if(BlueReady()) {
+    RobotArmBlue(true);
+  } else {
+    RobotArmBlue(false);
+  } 
+}
